@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleName</key><string>Tiko</string>
+    <key>CFBundleDisplayName</key><string>Tiko</string>
+    <key>CFBundleExecutable</key><string>Tiko</string>
+    <key>CFBundleIconFile</key><string>Tiko.icns</string>
+    <key>CFBundleIdentifier</key><string>io.github.ayushmaninbox.tiko</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Tiko listens for its name and transcribes commands on this Mac. Turn listening off anytime in the menu bar.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Tiko reads today’s events for your morning brief. Nothing leaves your Mac.</string>
+    <key>NSScreenCaptureUsageDescription</key><string>Tiko reads visible text on request using on-device text recognition.</string>
+</dict></plist>
