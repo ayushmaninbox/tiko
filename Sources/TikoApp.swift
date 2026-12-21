@@ -12,6 +12,18 @@ final class TikoApp: NSObject, NSApplicationDelegate {
 
     static func main() {
         let app = NSApplication.shared
+        // A local readiness check for support and testing. No microphone or desktop actions.
+        if CommandLine.arguments.contains("--test-apple") {
+            Task { @MainActor in
+                let brain = Brain()
+                print("Online providers configured: \(brain.connected.count)")
+                print(await brain.testApple())
+                app.terminate(nil)
+            }
+            app.setActivationPolicy(.prohibited)
+            app.run()
+            return
+        }
         let delegate = TikoApp()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
@@ -47,10 +59,6 @@ final class TikoApp: NSObject, NSApplicationDelegate {
                           settings: { [weak self] in self?.showSettings() }))
         settingsCard.host(QuickSettings(companion: companion, close: { [weak self] in self?.settingsCard.performClose(nil) }))
         companion.showSettings = { [weak self] in self?.showSettings() }
-        companion.showPanel = { [weak self] in
-            guard let self, !self.popover.isShown, let button = self.item.button else { return }
-            self.popover.show(below: button)
-        }
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showSettings() }
         } else if CommandLine.arguments.contains("--panel") {

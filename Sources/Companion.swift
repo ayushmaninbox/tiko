@@ -50,10 +50,19 @@ final class Companion: NSObject, ObservableObject {
     private var lastTyped: String?
     @Published var personaChanged = 0
     @Published var reminders: [Life.Reminder] = Life.reminders()
-    var showPanel: () -> Void = {}
 
+    #if TIKO_TEST
+    var testAnnouncement: ((String) -> Void)?
+    #endif
     private var reminderClock: Task<Void, Never>?
     var countdownChanged: (String, Int) -> Void = { _, _ in }
+
+    private func addReminder(_ date: Date, _ note: String) {
+        reminders.append(.init(when: date, text: note))
+        reminders.sort { $0.when < $1.when }
+        Life.store(reminders)
+        refreshClock()
+    }
 
     func cancelReminder(_ reminder: Life.Reminder) {
         reminders.removeAll { $0.id == reminder.id }
@@ -71,14 +80,12 @@ final class Companion: NSObject, ObservableObject {
         let now = Date()
         if let first = reminders.first, first.when <= now, mood == .ready || mood == .sleep || (mood == .puzzled && !Voice.shared.isSpeaking) {
             let due = reminders.prefix { $0.when <= now }
-            let message = due.map { $0.text.isEmpty ? "Time’s up!" : "Reminder: \($0.text)." }.joined(separator: " ")
+            let message = due.map { Life.announcement($0.text) }.joined(separator: " ")
             reminders.removeFirst(due.count)
             Life.store(reminders)
             timer?.cancel()
             voiceSession = false
-            NSSound(named: "Glass")?.play()
-            showPanel()
-            respond(message)
+            announce(message)
         }
         guard let next = reminders.first else {
             countdownChanged("", 0)
@@ -92,6 +99,14 @@ final class Companion: NSObject, ObservableObject {
             guard !Task.isCancelled else { return }
             self?.refreshClock()
         }
+    }
+
+    private func announce(_ message: String) {
+        #if TIKO_TEST
+        if let testAnnouncement { testAnnouncement(message); return }
+        #endif
+        if !talking { NSSound(named: "Glass")?.play() }
+        respond(message)
     }
 
     /// Changes Tiko itself. Used by voice commands, the AI and the settings card.
@@ -454,6 +469,13 @@ final class Companion: NSObject, ObservableObject {
         }
         if actions != [.confirm] { pending = nil }
         if actions == [.sleep] || actions == [.stop] { cancel(); return }
+        if actions.count == 1, case let .remind(date, note) = actions[0] {
+            dismissPanel()
+            voiceSession = false
+            idle()
+            addReminder(date, note)
+            return
+        }
         if actions == [.bye] {
             dismissPanel()
             leaving = true
@@ -581,6 +603,7 @@ final class Companion: NSObject, ObservableObject {
     static func needsPlanner(_ request: String, _ actions: [Action]) -> Bool {
         let text = Action.plain(request).lowercased()
         if actions.count == 1, case .remind = actions[0] { return false }
+        if actions.count == 1, case let .media(command) = actions[0], command.hasPrefix("spotify") { return false }
         let multiStep = actions.count == 1 && [" and ", " then ", " after that "].contains { text.contains($0) }
         if multiStep { return true }
         for action in actions {
@@ -856,6 +879,10 @@ final class Companion: NSObject, ObservableObject {
             try await Desktop.visit(query)
             recentAction("searched the web for \(query)")
             return "Searching for \(query)."
+        case .media(let command) where command.hasPrefix("spotify"):
+            let response = try await Spotify.control(command)
+            recentAction(response)
+            return response
         case .media(let what):
             switch what {
             case "next": Media.next()
@@ -887,6 +914,8 @@ final class Companion: NSObject, ObservableObject {
                 recentAction("played \(query) on \(app)")
                 return "Playing \(query)."
             }
+        case .tiko("apple"):
+            return await brain.testApple()
         case .tiko(let change):
             return applySetting(change)
         case .nowPlaying:
@@ -984,16 +1013,8 @@ final class Companion: NSObject, ObservableObject {
             guard !text.isEmpty else { throw TikoError("I couldn’t find text to read here.") }
             return text
         case .remind(let date, let note):
-            let reminder = Life.Reminder(when: date, text: note)
-            reminders.append(reminder)
-            reminders.sort { $0.when < $1.when }
-            Life.store(reminders)
-            refreshClock()
-            // Reminders live in the menu-bar panel, so show them there.
-            showPanel()
-            let time = date.timeIntervalSinceNow < 3600 * 3 ? "in " + Duration.seconds(date.timeIntervalSinceNow.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2))
-                : "at " + date.formatted(date: .omitted, time: .shortened)
-            return note.isEmpty ? "Timer set, I’ll tell you \(time)." : "Okay, I’ll remind you to \(note) \(time)."
+            addReminder(date, Life.reminderNote(note))
+            return "Reminder saved."
         case .youtube(let query):
             caption = "Finding \(query) on YouTube…"
             let browser = Memory.app("Videos and YouTube") ?? Memory.browser
@@ -1004,7 +1025,8 @@ final class Companion: NSObject, ObservableObject {
         }
     }
 
-    private func respond(_ text: String, problem: Bool = false) {
+    private func respond(_ raw: String, problem: Bool = false) {
+        let text = Voice.natural(raw)
         Debug.log("said: \(text.prefix(300))")
         lastReply = text
         caption = text

@@ -5,6 +5,43 @@ import AppKit
 enum Spotify {
     static let id = "com.spotify.client"
 
+    static func transport(_ phrase: String) -> String? {
+        let command = normalized(phrase)
+        let pause = #"(?:pause|stop)(?: (?:playing )?(?:(?:the|this|current|my) )?(?:music|song|track|playback|it))?(?: (?:on|in))?"#
+        let quit = #"(?:quit|close|exit|shut down)"#
+        if command.range(of: "^\(quit) (?:the )?spotify(?: app)?$", options: .regularExpression) != nil { return "spotifyQuit" }
+        if command.range(of: "^\(pause) spotify(?: playback| music)?$", options: .regularExpression) != nil { return "spotifyPause" }
+        if command.contains("spotify"),
+           command.range(of: "^\(pause)(?: spotify)?(?: and then| and| then)? \(quit) (?:spotify|it|the app)(?: app)?$", options: .regularExpression) != nil {
+            return "spotifyPauseQuit"
+        }
+        return nil
+    }
+
+    /// Address only the running Spotify instance. A generic media key could resume a paused track.
+    static func control(_ command: String) async throws -> String {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return "Spotify’s already closed." }
+        var paused = false
+        if command != "spotifyQuit", AXIsProcessTrusted() {
+            let buttons = Desktop.elements(limit: 400, in: app).filter { $0.role == "button" }
+            if let pause = buttons.filter({ normalized($0.title) == "pause" }).max(by: { $0.frame.midY < $1.frame.midY }) {
+                paused = AXUIElementPerformAction(pause.element, kAXPressAction as CFString) == .success
+            } else if command == "spotifyPause", buttons.contains(where: { normalized($0.title) == "play" }) {
+                return "Spotify’s already paused."
+            }
+        }
+        if command == "spotifyPause" {
+            guard paused else { throw TikoError("I couldn’t reach Spotify’s pause control.") }
+            return "Paused Spotify."
+        }
+        if paused { try await Task.sleep(for: .milliseconds(180)) }
+        try Task.checkCancellation()
+        if !app.isTerminated && !app.terminate() { throw TikoError("Spotify didn’t accept the quit request.") }
+        for _ in 0..<40 where !app.isTerminated { try await Task.sleep(for: .milliseconds(100)) }
+        guard app.isTerminated else { throw TikoError("Spotify is still open.") }
+        return paused ? "Paused and closed Spotify." : "Closed Spotify."
+    }
+
     struct Request {
         let title: String
         let artist: String

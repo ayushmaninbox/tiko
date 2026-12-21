@@ -97,8 +97,15 @@ final class Voice {
     var onSentence: (String) -> Void = { _ in }
     private var queued: [String] = []
 
-    func speak(_ text: String, as persona: Persona = .current, done: @escaping () -> Void) {
+    nonisolated static func natural(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s*(?:\x{2014}|\x{2013}|--+)\s*"#, with: ", ", options: .regularExpression)
+            .replacingOccurrences(of: #"([.!?,])[,] "#, with: "$1 ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func speak(_ raw: String, as persona: Persona = .current, done: @escaping () -> Void) {
         stop()
+        let text = Voice.natural(raw)
         let pieces = Voice.sentences(text)
         guard !pieces.isEmpty else { done(); return }
         eviction?.cancel()

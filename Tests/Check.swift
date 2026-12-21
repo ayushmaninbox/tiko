@@ -103,6 +103,29 @@ enum Check {
         expect(!Companion.agrees("okay don't do it"))
         expect(Desktop.site("YouTube") == "https://www.youtube.com/")
         expect(!Companion.needsPlanner("open YouTube", Action.sequence("open YouTube")))
+        for phrase in ["pause the song on Spotify and quit Spotify", "pause the music and quit Spotify",
+                       "pause Spotify then quit it", "pause the song on Spotify, and then close the app"] {
+            let actions = Action.sequence(phrase)
+            expect(actions == [.media("spotifyPauseQuit")])
+            expect(!Companion.needsPlanner(phrase, actions))
+        }
+        expect(Action.parse("quit Spotify") == .media("spotifyQuit"))
+        expect(Action.parse("pause Spotify") == .media("spotifyPause"))
+        expect(Spotify.transport("don't quit spotify") == nil)
+        expect(Spotify.transport("pause spotify and quit safari") == nil)
+        expect(Action.parse("test apple intelligence") == .tiko("apple"))
+        expect(Voice.natural("Sure \u{2014} I can do that.") == "Sure, I can do that.")
+        expect(Voice.natural("Done.\u{2014}What’s next?") == "Done. What’s next?")
+        for phrase in ["add a reminder in 10 seconds to drink water", "add a reminder to drink water in ten seconds",
+                       "set a 10-second reminder to drink water", "add a reminder for 10 seconds and tell me to drink water",
+                       "add a reminder at 5 pm to drink water", "add a timer of 10 seconds to drink water"] {
+            if case .remind(_, let note) = Action.parse(phrase) {
+                expect(note == "drink water")
+                expect(Life.announcement(note) == "Hey, time to drink water.")
+            } else { expect(false) }
+        }
+        expect(Life.reminderNote("add a reminder for 10 seconds") == "")
+        expect(Life.reminderNote("remind me in 20 minutes to check in at the hotel") == "check in at the hotel")
         let reminder = "a reminder of 30 seconds and tell me to continue working"
         if case .remind(let date, let note) = Action.parse(reminder) {
             expect(note == "continue working" && abs(date.timeIntervalSinceNow - 30) < 3)
@@ -140,6 +163,22 @@ enum Check {
         print("Offline voice synthesis and model reload passed")
         let companion = Companion()
         companion.talking = false
+        if ProcessInfo.processInfo.environment["TIKO_VERIFY_LOCAL"] == "1" {
+            expect(companion.brain.connected.isEmpty)
+            print("Apple-only check:", await companion.brain.testApple())
+            expect(!companion.brain.canAct)
+        }
+        companion.submit("add a reminder for 30 seconds and tell me to drink water")
+        expect(companion.reminders.first?.text == "drink water" && companion.lastReply.isEmpty && companion.mood == .sleep)
+        companion.cancelReminder(companion.reminders[0])
+        var announced: [String] = []
+        companion.testAnnouncement = { announced.append($0) }
+        companion.submit("add a reminder in one second to stretch")
+        expect(announced.isEmpty)
+        try await Task.sleep(for: .milliseconds(1400))
+        expect(announced == ["Hey, time to stretch."] && companion.reminders.isEmpty)
+        companion.testAnnouncement = nil
+        print("Silent scheduling and timed announcement passed")
         companion.submit("what time is it")
         try await Task.sleep(for: .milliseconds(450))
         expect(!companion.lastReply.isEmpty)

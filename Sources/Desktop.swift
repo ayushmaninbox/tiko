@@ -383,12 +383,12 @@ enum Desktop {
         Thread.sleep(forTimeInterval: 0.25)   // the app builds its accessibility tree
     }
 
-    static func elements(limit: Int = 90) -> [Element] {
-        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier != Bundle.main.bundleIdentifier else { return [] }
+    static func elements(limit: Int = 90, in targetApp: NSRunningApplication? = nil) -> [Element] {
+        guard let app = targetApp ?? NSWorkspace.shared.frontmostApplication, app.bundleIdentifier != Bundle.main.bundleIdentifier else { return [] }
         revealAccessibility(app)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.4)
-        guard let window = attribute(root, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { return [] }
+        guard let window = attribute(root, kAXFocusedWindowAttribute) ?? attribute(root, kAXMainWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { return [] }
         let windowElement = window as! AXUIElement
         let visible = frame(of: windowElement) ?? .infinite
         var found: [Element] = []
@@ -646,6 +646,10 @@ enum Action: Equatable {
             return .nowPlaying
         default: break
         }
+        if let command = Spotify.transport(key) { return .media(command) }
+        if ["test apple intelligence", "check apple intelligence", "is apple intelligence working", "is apple intelligence ready"].contains(key) {
+            return .tiko("apple")
+        }
         if shortcuts[key] != nil { return .shortcut(key) }
         if let match = key.range(of: #"^(?:set )?(?:the )?volume (?:to )?(\d{1,3})(?: percent|%)?$"#, options: .regularExpression) {
             return .volume(String(key[match].filter(\.isNumber)))
@@ -668,16 +672,9 @@ enum Action: Equatable {
             }
         }
         if farewell(key) { return .bye }
-        // Reminders and timers: "remind me in 20 minutes to stretch", "set a timer for 5 minutes", "remind me at 5 pm to call mom"
-        if key.hasPrefix("remind me") || key.contains("reminder") || key.contains("timer") || key.hasPrefix("alert me") || key.hasPrefix("tell me in"),
+        if key.range(of: #"^(?:(?:add|set|make|create|start|put|give)\b.*\b(?:reminder|alarm|timer)\b|(?:an? )?(?:reminder|alarm|timer)\b|(?:remind|alert|notify|tell) me\b)"#, options: .regularExpression) != nil,
            let date = Life.when(key) {
-            var note = key.replacingOccurrences(of: #"^(remind me|alert me|tell me|((please )?(set|create|make) )?(a |an )?(reminder|timer|alarm))\b"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(in|at|for|of|after) (half an|an|a|one|two|three|four|five|ten|fifteen|twenty|thirty|\d+)(:\d{2})? ?(seconds?|secs?|minutes?|mins?|hours?|hrs?|am|pm)?"#,
-                                      with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"^\s*(and )?(tell me |remind me )?(to|that|about|saying)\s+"#, with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces)
-            if key.contains("timer") || note.isEmpty { note = "" }
-            return .remind(date, note)
+            return .remind(date, Life.reminderNote(text))
         }
         if key.hasPrefix("forget that ") || (key.hasPrefix("forget ") && !key.contains("everything")) {
             return .memory("forget:" + key.replacingOccurrences(of: #"^forget (that )?(about )?"#, with: "", options: .regularExpression))
@@ -749,6 +746,7 @@ enum Action: Equatable {
 
     @MainActor static func sequence(_ request: String) -> [Action] {
         let initial = parse(request)
+        if initial == .media("spotifyPauseQuit") { return [initial] }
         switch initial {
         case .open, .shortcut, .search, .point, .click, .play, .media: break
         default: return [initial]

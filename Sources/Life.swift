@@ -89,32 +89,65 @@ enum Life {
         UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: "reminders")
     }
 
-    /// "in 20 minutes", "in an hour", "at 5 pm" → a date.
-    nonisolated static func when(_ text: String) -> Date? {
-        let lower = text.lowercased()
-        let words = ["a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "half an": 30]
-        if let match = lower.range(of: #"(?:in|for|of|after) (half an|an|a|one|two|three|four|five|ten|fifteen|twenty|thirty|\d+) ?(second|sec|minute|min|hour|hr)s?"#, options: .regularExpression) {
-            let piece = String(lower[match]).replacingOccurrences(of: #"^(in|for|of|after) "#, with: "", options: .regularExpression)[...]
-            let number = words.first { piece.hasPrefix($0.key + " ") || piece.hasPrefix($0.key) && !$0.key.allSatisfy(\.isNumber) }?.value
-                ?? Int(piece.prefix { $0.isNumber }) ?? 1
-            let unit: Double = piece.contains("hour") || piece.contains("hr") ? 3600 : piece.contains("sec") ? 1 : 60
-            let amount = piece.hasPrefix("half an") ? 30 * 60 : Double(number) * unit
-            guard amount > 0, amount <= 365 * 86400 else { return nil }
-            return Date().addingTimeInterval(amount)
-        }
-        if let match = lower.range(of: #"at (\d{1,2})(?::(\d{2}))? ?(am|pm)?"#, options: .regularExpression) {
-            let piece = lower[match].dropFirst(3)
-            let digits = piece.split { !$0.isNumber }.compactMap { Int($0) }
-            guard var hour = digits.first else { return nil }
-            let minute = digits.count > 1 ? digits[1] : 0
-            guard hour < 24, minute < 60, !(piece.contains("m") && !(1...12).contains(hour)) else { return nil }
-            if piece.contains("pm") && hour < 12 { hour += 12 }
-            if piece.contains("am") && hour == 12 { hour = 0 }
-            var date = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
-            if date < Date() { date = Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date }
-            return date
+    private nonisolated static let numbers = ["a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15,
+        "twenty": 20, "thirty": 30, "forty": 40, "forty five": 45, "sixty": 60]
+    private nonisolated static let relative = #"\b(?:(?:in|for|of|after)\s+)?(half an|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty five|forty|sixty|\d+)[ -]?(second|sec|minute|min|hour|hr)s?\b"#
+    private nonisolated static let absolute = #"\b(?:at|for)\s+(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?![\w:])"#
+
+    /// Share the exact matched time range between scheduling and extracting the spoken task.
+    nonisolated static func timeMatch(_ text: String) -> (Date, Range<String.Index>)? {
+        for pattern in [relative, absolute] {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+                  let hit = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(hit.range, in: text) else { continue }
+            func group(_ n: Int) -> String {
+                guard let value = Range(hit.range(at: n), in: text) else { return "" }
+                return text[value].lowercased()
+            }
+            if pattern == relative {
+                let value = group(1)
+                let unit = group(2)
+                guard let number = numbers[value] ?? Int(value) ?? (value == "half an" ? 1 : nil) else { return nil }
+                let seconds = Double(number) * (unit.hasPrefix("h") ? 3600 : unit.hasPrefix("m") ? 60 : 1)
+                    * (value == "half an" ? 0.5 : 1)
+                guard seconds > 0 && seconds <= 365 * 86400 else { return nil }
+                return (Date().addingTimeInterval(seconds), range)
+            }
+            let minute = Int(group(2)) ?? 0
+            let period = group(3)
+            guard var hour = Int(group(1)), hour < 24, minute < 60, period.isEmpty || (1...12).contains(hour) else { return nil }
+            if !period.isEmpty { hour = hour % 12 + (period.hasPrefix("p") ? 12 : 0) }
+            guard let date = Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: hour, minute: minute, second: 0),
+                                                        matchingPolicy: .nextTime) else { return nil }
+            return (date, range)
         }
         return nil
+    }
+
+    nonisolated static func when(_ text: String) -> Date? { timeMatch(text)?.0 }
+
+    nonisolated static func reminderNote(_ text: String) -> String {
+        var task = text
+        if let (_, range) = timeMatch(task) { task.replaceSubrange(range, with: " ") }
+        let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.!?:;"))
+        task = task.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: trim)
+        for pattern in [
+            #"^(?:please )?(?:(?:add|set up|set|make|create|start|put|give)(?: me)? )?(?:a |an |the )?(?:reminder|timer|alarm)\b"#,
+            #"^(?:and )?(?:(?:tell|remind|alert|notify) me|say)\b"#,
+            #"^(?:to|that|about|saying|for|called|named)\b"#
+        ] {
+            task = task.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive]).trimmingCharacters(in: trim)
+        }
+        return task
+    }
+
+    nonisolated static func announcement(_ task: String) -> String {
+        let text = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "Time’s up!" }
+        let first = text.split(separator: " ").first?.lowercased() ?? ""
+        if ["you", "your", "the", "it", "it’s", "it's", "we", "i", "there"].contains(first) { return "Hey, \(text)." }
+        return "Hey, time to \(text)."
     }
 
     // MARK: Reading aloud

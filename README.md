@@ -15,7 +15,7 @@ Requires Apple silicon and macOS 26 or later. The ZIP is about 329 MiB including
 3. In Setup, allow the microphone for hands-free use. Choose **Get** if macOS needs the speech recognition model. Teach Tiko the way you pronounce its name and preview a voice.
 4. Allow Accessibility for typing and clicking. Screen Recording enables text recognition, visual targeting and screen questions. You can skip permissions for features you don’t use.
 
-No account or paid API is required for local commands. Setup includes optional [Gemini](https://aistudio.google.com/apikey) and [Groq](https://console.groq.com/keys) connections for online answers and multi-step tasks. Provider quotas and billing depend on your account. Apple Intelligence can answer questions locally on supported Macs when available.
+No account or paid API is required for local commands. Setup includes optional [Gemini](https://aistudio.google.com/apikey) and [Groq](https://console.groq.com/keys) connections for online answers and multi-step tasks. Provider quotas and billing depend on your account. Apple Intelligence can answer questions and summarize visible text locally when the system model is ready. Leave both keys empty and use **Setup → Test locally** to check. The cloud planner and Gemini image analysis are unavailable in this mode. Direct commands work independently of the language model.
 
 <br clear="right">
 
@@ -23,11 +23,13 @@ No account or paid API is required for local commands. Setup includes optional [
 
 | Say | What happens |
 | --- | --- |
-| “Remind me in 30 seconds to stretch” | The next countdown appears beside Tiko. Open the menu to see and cancel individual timers. |
+| “Remind me in 30 seconds to stretch” | Only the countdown appears beside Tiko. Hear the task when time runs out. Open the menu yourself to see and cancel individual timers. |
 | “Open YouTube” | Tiko sends the home address directly to your browser. |
 | “Play Fake Plastic Trees by Radiohead on Spotify” | Tiko looks for a matching title and artist. |
 | “Play the song on top, Fake Plastic Trees” | With Spotify in front, Tiko looks for the green Play button on the matching result. This needs screen reading and Accessibility. |
 | “Read this page” | Tiko reads visible text aloud. |
+| “Pause the song on Spotify and quit Spotify” | Tiko targets the running Spotify app and checks whether it closed. |
+| “Test Apple Intelligence” | Checks the on-device model. When ready, it runs a local arithmetic prompt. |
 | “Change your voice” | Opens voice settings. |
 | “Stop” | Interrupts the current task. |
 

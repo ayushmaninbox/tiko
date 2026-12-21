@@ -238,7 +238,7 @@ struct Setup: View {
                 }
                 section("PICK TIKO’S VOICE", detail: "Tap to listen")
                 voices
-                section("TIKO’S BRAIN", detail: "Optional online services")
+                section("TIKO’S BRAIN", detail: brain.connected.isEmpty ? "Apple only" : "Online services enabled")
                 Text("With a key, Tiko can send requests, memory, app details and screen content to the provider. Keys are saved in a local file. Skip this for local use.")
                     .font(.system(size: 12)).foregroundStyle(Color.mist).fixedSize(horizontal: false, vertical: true)
                 brains
@@ -380,24 +380,20 @@ struct Setup: View {
 
     private var brains: some View {
         VStack(spacing: 9) {
-            ForEach(Brain.Provider.allCases) { provider in keyRow(provider) }
             HStack(spacing: 13) {
                 badge(icon: "apple.intelligence", ready: brain.appleReady)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Apple Intelligence").font(.system(size: 14, weight: .semibold, design: .rounded))
-                    Text("Backup brain on this Mac, used when the free keys are busy or offline. \(brain.appleStatus)")
+                    Text(brain.testingApple ? "Checking on this Mac…" : brain.appleTest.isEmpty ? brain.appleStatus : brain.appleTest)
                         .font(.system(size: 12)).foregroundStyle(Color.mist).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                if brain.appleReady { done(true) }
-                else {
-                    Button("Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")!)
-                    }.buttonStyle(Pill())
-                }
+                Button("Test locally") { Task { await brain.testApple() } }
+                    .buttonStyle(Pill()).disabled(brain.testingApple)
             }
             .padding(12).background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.cream.opacity(0.08), lineWidth: 1))
+            ForEach(Brain.Provider.allCases) { provider in keyRow(provider) }
         }
     }
 
