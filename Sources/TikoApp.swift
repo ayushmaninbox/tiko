@@ -106,7 +106,7 @@ final class TikoApp: NSObject, NSApplicationDelegate {
                 self?.toggle()
             }
             let host = NSHostingController(rootView: root)
-            let window = NSWindow(contentViewController: host)
+            let window = SetupWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -116,6 +116,7 @@ final class TikoApp: NSObject, NSApplicationDelegate {
             window.center()
             setupWindow = window
         }
+        companion.refresh()
         NSApp.activate()
         setupWindow?.makeKeyAndOrderFront(nil)
     }
@@ -128,6 +129,9 @@ final class TikoApp: NSObject, NSApplicationDelegate {
 final class FloatingPanel {
     private final class Window: NSPanel {
         override var canBecomeKey: Bool { true }
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            TextEditing.handle(event, in: self) || super.performKeyEquivalent(with: event)
+        }
     }
 
     private let window = Window(contentRect: CGRect(x: 0, y: 0, width: 330, height: 400),

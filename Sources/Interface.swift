@@ -183,6 +183,34 @@ extension Color {
     static let card = Color.white.opacity(0.055)
 }
 
+/// Accessory apps have no Edit menu. Route shortcuts only to the active text editor.
+@MainActor
+enum TextEditing {
+    static func handle(_ event: NSEvent, in window: NSWindow, board: NSPasteboard = .general) -> Bool {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              let editor = window.firstResponder as? NSTextView, editor.isEditable else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "a": editor.selectAll(nil)
+        case "v":
+            guard let value = board.string(forType: .string) else { NSSound.beep(); return true }
+            editor.insertText(value, replacementRange: editor.selectedRange())
+        case "c": editor.copy(nil)
+        case "x": editor.cut(nil)
+        case "z": editor.undoManager?.undo()
+        default: return false
+        }
+        return true
+    }
+}
+
+@MainActor
+final class SetupWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        TextEditing.handle(event, in: self) || super.performKeyEquivalent(with: event)
+    }
+}
+
 struct Setup: View {
     @ObservedObject var companion: Companion
     @ObservedObject var brain: Brain
@@ -198,62 +226,99 @@ struct Setup: View {
     @LocalState private var keyIssue: [Brain.Provider: String] = [:]
     @LocalState private var checking: Brain.Provider?
 
-    private var steps: [Bool] { [companion.active, trainer.trained, voiceReady, companion.control, companion.screen] }
-    private var readyCount: Int { steps.filter { $0 }.count }
+    enum Page: String, CaseIterable {
+        case start = "Start here", customize = "Voice & access", online = "Online AI"
+    }
+    @LocalState var page: Page = .start
+    @LocalState private var watching = false
+    @LocalState private var checked = false
+    @LocalState private var lastCheck: Date?
 
     var body: some View {
         VStack(spacing: 0) {
-            // A dark strip behind the window buttons so they stay easy to see.
-            Color.ink.frame(height: 24)
             header
+            HStack(spacing: 4) {
+                ForEach(Page.allCases, id: \.self) { tab in
+                    Button {
+                        page = tab
+                    } label: {
+                        Text(tab.rawValue).font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .frame(maxWidth: .infinity).frame(height: 32)
+                            .foregroundStyle(page == tab ? Color.ink : Color.cream)
+                            .background(page == tab ? Color.pear : Color.clear, in: Capsule())
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(page == tab ? .isSelected : [])
+                }
+            }.padding(4).background(Color.card, in: Capsule()).padding(.horizontal, 22).padding(.top, 15)
             ScrollView {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Text("GET SET UP").font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.4)
-                    Spacer()
-                    Text("\(readyCount) of \(steps.count) ready").font(.system(size: 11, weight: .semibold, design: .rounded))
-                }.foregroundStyle(Color.pear).padding(.horizontal, 4).padding(.bottom, 2)
-                step(1, "mic.fill", "Hands-free wake word", "Listens on this Mac for “Hey Tiko”. Nothing leaves your Mac.",
-                     ready: companion.active, button: "Allow") { companion.requestMic() }
-                training
-                step(2, "waveform", "Voice recognition", voiceIssue.isEmpty ? "Apple’s on-device speech model, built into macOS." : voiceIssue,
-                     ready: voiceReady, button: voiceBusy ? "Getting…" : "Get") {
-                    guard !voiceBusy else { return }
-                    voiceBusy = true
-                    Task {
-                        do { try await Dictation.install(); voiceIssue = "" } catch { voiceIssue = error.localizedDescription }
-                        voiceReady = await Dictation.ready()
-                        voiceBusy = false
+                VStack(alignment: .leading, spacing: 10) {
+                    switch page {
+                    case .start:
+                        section("ON THIS MAC", detail: brain.connected.isEmpty ? "No API key needed" : "Online AI also enabled")
+                        appleCard
+                        section("HANDS-FREE", detail: "Optional")
+                        step(1, "mic.fill", "Listen for “Hey Tiko”", "Use your microphone to ask out loud. You can always type instead.",
+                             ready: companion.active, button: companion.micAccess ? "Enable" : "Allow") {
+                            companion.requestMic()
+                        }
+                        step(2, "waveform", "Speech recognition", voiceIssue.isEmpty
+                             ? (voiceReady ? "Your Mac can turn speech into text." : "Get Apple’s speech files directly in Tiko.")
+                             : voiceIssue, ready: voiceReady, button: voiceBusy ? "Getting…" : "Get") {
+                            guard !voiceBusy else { return }
+                            voiceBusy = true
+                            Task {
+                                do { try await Dictation.install(); voiceIssue = "" } catch { voiceIssue = error.localizedDescription }
+                                voiceReady = await Dictation.ready()
+                                voiceBusy = false
+                            }
+                        }
+                    case .customize:
+                        section("CONTROL YOUR MAC", detail: "Optional permissions")
+                        step(3, "cursorarrow.click.2", "Control apps", "Allow Accessibility to type, scroll and click.",
+                             ready: companion.control, button: "Allow") { companion.settings("Accessibility") }
+                        step(4, "viewfinder", "Read the screen", "Allow screen recording to read visible text and find buttons.",
+                             ready: companion.screen, button: "Allow") {
+                            if !CGRequestScreenCaptureAccess() { companion.settings("ScreenCapture") }
+                            companion.refresh()
+                        }
+                        training
+                        section("PICK TIKO’S VOICE", detail: "Tap to listen")
+                        voices
+                    case .online:
+                        section("ONLINE AI", detail: brain.connected.isEmpty ? "Optional" : "Connected")
+                        Text("Skip this tab to keep AI processing on your Mac. Connecting a provider can send requests, memory, app details and screen content to it. Keys are saved in a local file.")
+                            .font(.system(size: 12)).foregroundStyle(Color.mist).fixedSize(horizontal: false, vertical: true)
+                        ForEach(Brain.Provider.allCases) { provider in keyRow(provider) }
                     }
-                }
-                step(3, "cursorarrow.click.2", "Control your Mac", "Accessibility lets Tiko type, scroll and click for you.",
-                     ready: companion.control, button: "Allow") {
-                    AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-                    companion.settings("Accessibility")
-                }
-                step(4, "viewfinder", "Understand the screen", "Reads visible text so Tiko can point at things.",
-                     ready: companion.screen, button: "Allow") {
-                    if !CGRequestScreenCaptureAccess() { companion.settings("ScreenCapture") }
-                    companion.refresh()
-                }
-                section("PICK TIKO’S VOICE", detail: "Tap to listen")
-                voices
-                section("TIKO’S BRAIN", detail: brain.connected.isEmpty ? "Apple only" : "Online services enabled")
-                Text("With a key, Tiko can send requests, memory, app details and screen content to the provider. Keys are saved in a local file. Skip this for local use.")
-                    .font(.system(size: 12)).foregroundStyle(Color.mist).fixedSize(horizontal: false, vertical: true)
-                brains
-            }.padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 14)
-            }
-            .frame(height: 560)
+                }.padding(.horizontal, 22).padding(.bottom, 14)
+            }.id(page)
+            .frame(height: min(422, max(240, (NSScreen.main?.visibleFrame.height ?? 800) - 310)))
             footer
         }
         .frame(width: 560).background(Color.ink).foregroundStyle(Color.cream)
         .preferredColorScheme(.dark).tint(.pear)
-        .task {
-            voiceReady = await Dictation.ready()
+        .onAppear { watching = NSApp.keyWindow is SetupWindow }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
+            if event.object is SetupWindow { watching = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { event in
+            if event.object is SetupWindow { watching = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            if event.object is SetupWindow { keys.removeAll(); keyIssue.removeAll(); watching = false; page = .start }
+        }
+        .task(id: watching) {
+            guard watching else { return }
             while !Task.isCancelled {
                 companion.refresh()
-                try? await Task.sleep(for: .seconds(2))
+                voiceReady = await Dictation.ready()
+                if brain.localState == .waiting { checked = false }
+                if !checked && brain.localState == .available && !Task.isCancelled {
+                    checked = true
+                    await brain.testApple()
+                    if Task.isCancelled { checked = false }
+                }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
     }
@@ -262,7 +327,7 @@ struct Setup: View {
         HStack(alignment: .center, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Hey, I’m Tiko.").font(.system(size: 38, weight: .heavy, design: .rounded)).tracking(-1.2)
-                Text("A little voice companion that lives on your Mac. Free, friendly and always a word away.")
+                Text("Try “Set a timer for five minutes” right away.")
                     .font(.system(size: 14, weight: .medium, design: .rounded)).opacity(0.78)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
@@ -278,12 +343,12 @@ struct Setup: View {
             } label: {
                 ZStack {
                     RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Color.ink)
-                    Tiko(mood: demo, level: 0.6).frame(width: 92, height: 92).offset(x: 4, y: 4)
-                }.frame(width: 122, height: 122)
+                    Tiko(mood: demo, level: 0.6).frame(width: 78, height: 78).offset(x: 4, y: 4)
+                }.frame(width: 100, height: 100)
             }
             .buttonStyle(.plain).help("Tap to see Tiko’s moods")
         }
-        .foregroundStyle(Color.ink).padding(.horizontal, 28).padding(.vertical, 24)
+        .foregroundStyle(Color.ink).padding(.horizontal, 28).padding(.vertical, 16)
         .background(Color.pear)
     }
 
@@ -378,23 +443,40 @@ struct Setup: View {
         }
     }
 
-    private var brains: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 13) {
-                badge(icon: "apple.intelligence", ready: brain.appleReady)
+    private var appleCard: some View {
+        let verified = brain.localState == .verified
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                badge(icon: "apple.intelligence", ready: verified)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Apple Intelligence").font(.system(size: 14, weight: .semibold, design: .rounded))
-                    Text(brain.testingApple ? "Checking on this Mac…" : brain.appleTest.isEmpty ? brain.appleStatus : brain.appleTest)
-                        .font(.system(size: 12)).foregroundStyle(Color.mist).fixedSize(horizontal: false, vertical: true)
+                    Text("Apple Intelligence").font(.system(size: 15, weight: .bold, design: .rounded))
+                    Text(brain.testingApple ? "Testing on this Mac…" : brain.localState.title)
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.pear)
                 }
-                Spacer(minLength: 8)
-                Button("Test locally") { Task { await brain.testApple() } }
-                    .buttonStyle(Pill()).disabled(brain.testingApple)
+                Spacer()
+                Button(verified ? "Test again" : "Test locally") {
+                    Task { await brain.testApple(); lastCheck = Date() }
+                }.buttonStyle(Pill()).disabled(brain.testingApple)
             }
-            .padding(12).background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.cream.opacity(0.08), lineWidth: 1))
-            ForEach(Brain.Provider.allCases) { provider in keyRow(provider) }
+            if let lastCheck, !verified && !brain.testingApple {
+                Text("Last checked at \(lastCheck.formatted(date: .omitted, time: .standard))")
+                    .font(.system(size: 11)).foregroundStyle(Color.mist)
+            }
+            Text(brain.localState == .waiting
+                 ? "macOS prepares this automatically. Stay on Wi-Fi and power. Check that Siri and your Mac use the same supported language. Timers and voice commands already work without this model."
+                 : brain.appleStatus)
+                .font(.system(size: 12)).foregroundStyle(Color.mist).fixedSize(horizontal: false, vertical: true)
+            if !verified {
+                HStack(spacing: 16) {
+                    Button("Open Siri settings ↗") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")!)
+                    }.buttonStyle(.plain)
+                    Link("Apple’s guide ↗", destination: URL(string: "https://support.apple.com/en-us/121115")!)
+                }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.pear)
+            }
         }
+        .padding(13).background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.pear.opacity(0.24), lineWidth: 1))
     }
 
     private func keyRow(_ provider: Brain.Provider) -> some View {
@@ -416,15 +498,23 @@ struct Setup: View {
                             .padding(.horizontal, 16).frame(minWidth: 104).frame(height: 32)
                             .foregroundStyle(Color.pear).background(Color.pear.opacity(0.12), in: Capsule())
                             .overlay(Capsule().strokeBorder(Color.pear.opacity(0.35), lineWidth: 1))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).clipShape(Capsule())
                 }
             }
             if !connected {
                 HStack(spacing: 8) {
-                    SecureField("Paste your \(provider.title) key", text: Binding(get: { keys[provider] ?? "" }, set: { keys[provider] = $0 }))
+                    SecureField("Paste your \(provider.title) key", text: Binding(get: { keys[provider] ?? "" }, set: { keys[provider] = $0; keyIssue[provider] = nil }))
                         .textFieldStyle(.plain).font(.system(size: 13, design: .monospaced))
                         .padding(.horizontal, 12).frame(height: 32)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .disabled(checking == provider)
+                    Button("Paste") {
+                        guard let key = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !key.isEmpty else { keyIssue[provider] = "Copy a key first, then paste it here."; return }
+                        keys[provider] = key
+                        keyIssue[provider] = nil
+                    }.buttonStyle(.plain).foregroundStyle(Color.pear).disabled(checking == provider)
+                        .accessibilityLabel("Paste \(provider.title) key")
                     Button(checking == provider ? "Checking…" : "Connect") {
                         checking = provider
                         keyIssue[provider] = nil
@@ -433,7 +523,9 @@ struct Setup: View {
                             catch { keyIssue[provider] = error.localizedDescription }
                             checking = nil
                         }
-                    }.buttonStyle(Pill()).disabled(checking != nil)
+                    }.buttonStyle(Pill())
+                        .disabled(checking != nil || (keys[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .opacity((keys[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                 }
                 if let issue = keyIssue[provider] {
                     Text(issue).font(.system(size: 11)).foregroundStyle(Color.coral)
@@ -456,7 +548,7 @@ struct Setup: View {
                 }.font(.system(size: 11, weight: .medium)).tint(.pear)
             }
             Spacer()
-            Button("Start using Tiko", action: done).buttonStyle(Pill(primary: true)).keyboardShortcut(.defaultAction)
+            Button("Start using Tiko", action: done).buttonStyle(Pill(primary: true))
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
         .background(Color.white.opacity(0.035))

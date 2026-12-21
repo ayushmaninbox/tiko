@@ -446,16 +446,24 @@ final class Dictation {
         return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
     }
 
-    /// Asks macOS to fetch its speech model. Apple hosts it, no account needed.
+    private static func reservedLocale() async throws -> Locale {
+        let wanted = await locale()
+        if !(await AssetInventory.reservedLocales.contains { $0.identifier(.bcp47) == wanted.identifier(.bcp47) }) {
+            _ = try await AssetInventory.reserve(locale: wanted)
+        }
+        return wanted
+    }
+
+    /// Speech recognition assets are separate from the Apple Intelligence model.
     static func install() async throws {
-        let module = transcriber(await locale())
+        let module = transcriber(try await reservedLocale())
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             try await request.downloadAndInstall()
         }
     }
 
     private static func run(_ stream: AsyncStream<[Float]>, partial: @escaping @MainActor (String) -> Void) async throws -> String {
-        let module = transcriber(await locale())
+        let module = transcriber(try await reservedLocale())
         if !(await ready()) { try await install() }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw TikoError("Speech recognition isn’t available on this Mac.")

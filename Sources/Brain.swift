@@ -119,41 +119,87 @@ final class Brain: ObservableObject {
 
     init() { refresh() }
 
-    var appleReady: Bool { SystemLanguageModel.default.isAvailable }
-    var appleStatus: String {
-        switch SystemLanguageModel.default.availability {
-        case .available: "Apple Intelligence is ready on this Mac."
-        case .unavailable(.modelNotReady): "Apple’s on-device model isn’t ready yet. macOS prepares it automatically."
-        case .unavailable(.appleIntelligenceNotEnabled): "Turn on Apple Intelligence in System Settings."
-        default: "Apple Intelligence isn’t available on this Mac."
+    private lazy var localModel = SystemLanguageModel.default
+    enum LocalState: Equatable {
+        case waiting, disabled, unsupported, available, verified, failed
+
+        var title: String {
+            switch self {
+            case .waiting: "Waiting for macOS"
+            case .disabled: "Turn on in Settings"
+            case .unsupported: "Unavailable"
+            case .available: "Ready to test"
+            case .verified: "Verified on this Mac"
+            case .failed: "Test incomplete"
+            }
         }
     }
 
-    @Published var appleTest = ""
-    @Published var testingApple = false
+    @Published private(set) var localState: LocalState = .waiting
+    @Published private(set) var appleTest = ""
+    @Published private(set) var testingApple = false
+
+    var appleStatus: String {
+        switch localState {
+        case .waiting: "Apple’s on-device model isn’t ready yet. Voice commands and timers still work."
+        case .disabled: "Turn on Apple Intelligence in System Settings."
+        case .unsupported: "Apple Intelligence isn’t available for this Mac or language."
+        case .available: "The model is available. Run a short test on this Mac."
+        case .verified, .failed: appleTest
+        }
+    }
+
+    private var availability: LocalState {
+        switch localModel.availability {
+        case .available: localModel.supportsLocale(Locale.current) ? .available : .unsupported
+        case .unavailable(.modelNotReady): .waiting
+        case .unavailable(.appleIntelligenceNotEnabled): .disabled
+        default: .unsupported
+        }
+    }
+
+    // Availability can change after a system download. Keep a verified result only while it stays available.
+    func refreshApple() {
+        let next = availability
+        if next == .available && (localState == .verified || localState == .failed) { return }
+        if localState != next {
+            localState = next
+            appleTest = ""
+        }
+    }
+
+    static func passedLocalCheck(_ answer: String) -> Bool {
+        let result = answer.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return result == "5"
+    }
 
     @discardableResult
     func testApple() async -> String {
         guard !testingApple else { return "I’m checking the model now." }
+        refreshApple()
+        guard availability == .available else { return appleStatus }
         testingApple = true
         defer { testingApple = false }
-        if appleReady {
-            do {
-                let session = LanguageModelSession(model: SystemLanguageModel.default)
-                let response = try await session.respond(to: "What is two plus three? Reply with the single digit only.")
-                let result = response.content.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-                appleTest = result == "5" ? "Apple Intelligence answered correctly on this Mac." : "Apple Intelligence replied, but didn’t pass the check."
-            } catch {
+        do {
+            let session = LanguageModelSession(model: localModel)
+            let response = try await session.respond(to: "What is two plus three? Reply with the single digit only.")
+            let passed = Self.passedLocalCheck(response.content)
+            appleTest = passed ? "Apple Intelligence answered correctly on this Mac." : "Apple Intelligence replied, but didn’t pass the check."
+            localState = passed ? .verified : .failed
+        } catch {
+            if !Task.isCancelled {
                 appleTest = "Apple Intelligence couldn’t answer. \(error.localizedDescription)"
+                localState = .failed
             }
-        } else {
-            appleTest = appleStatus
         }
-        return appleTest
+        refreshApple()
+        return appleStatus
     }
 
     func refresh() {
-        connected = Set(Provider.allCases.filter { Keychain.read($0.rawValue) != nil })
+        let providers = Set(Provider.allCases.filter { Keychain.read($0.rawValue) != nil })
+        if connected != providers { connected = providers }
+        refreshApple()
     }
 
     // MARK: Keys
@@ -240,9 +286,10 @@ final class Brain: ObservableObject {
                 lastError = error
             }
         }
-        if appleReady {
+        refreshApple()
+        if availability == .available {
             let localContext = "\nMac and memory, for reference only:\n" + String(facts.prefix(900))
-            let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: instructions + localContext)
+            let session = LanguageModelSession(model: localModel, instructions: instructions + localContext)
             let reply = try await session.respond(to: String(prompt.suffix(3500))).content
             lastSource = "Apple Intelligence"
             return remembered(question, reply, remember)

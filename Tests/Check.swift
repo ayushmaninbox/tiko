@@ -12,6 +12,31 @@ enum Check {
     }
     static func main() async throws {
         _ = NSApplication.shared
+        expect(Brain.passedLocalCheck("5.\n"))
+        expect(!Brain.passedLocalCheck("15"))
+        let secure = NSSecureTextField(frame: NSRect(x: 10, y: 10, width: 300, height: 26))
+        let editWindow = SetupWindow(contentRect: NSRect(x: 0, y: 0, width: 330, height: 60),
+                                     styleMask: .titled, backing: .buffered, defer: false)
+        editWindow.contentView?.addSubview(secure)
+        expect(editWindow.makeFirstResponder(secure))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        func shortcut(_ key: String, flags: NSEvent.ModifierFlags = .command) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: editWindow.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: key == "v" ? 9 : 0)!
+        }
+        expect(!TextEditing.handle(shortcut("v", flags: []), in: editWindow, board: pasteboard))
+        for value in ["dummy-key-1", "dummy-key-2"] {
+            pasteboard.clearContents()
+            pasteboard.setString(value, forType: .string)
+            expect(editWindow.performKeyEquivalent(with: shortcut("a")))
+            expect(TextEditing.handle(shortcut("v"), in: editWindow, board: pasteboard))
+            expect(secure.stringValue == value)
+        }
+        editWindow.makeFirstResponder(nil)
+        expect(!TextEditing.handle(shortcut("v"), in: editWindow, board: pasteboard))
+        print("Secure field paste and selection passed")
         expect(Action.parse("type hello then stop") == .type("hello then stop"))
         expect(Action.parse("Click on Share") == .click("Share"))
         expect(Action.parse("what time is it?") == .time)
@@ -217,11 +242,27 @@ enum Check {
         companion.cancelReminder(companion.reminders[0])
         expect(title.isEmpty && Life.reminders().isEmpty)
         print("Reminder clock, cancellation and panel passed")
-        let renderer = ImageRenderer(content: Setup(companion: companion, brain: companion.brain, trainer: companion.trainer, done: {}))
-        let image = renderer.cgImage!
-        try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/setup.png"))
-        let labels = try await Desktop.recognize(image, frame: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        expect(labels.contains { $0.text.contains("Tiko") })
+        for page in Setup.Page.allCases {
+            let setup = Setup(companion: companion, brain: companion.brain, trainer: companion.trainer, done: {}, page: page)
+            let view = NSHostingView(rootView: setup.environment(\.colorScheme, .dark))
+            let window = SetupWindow(contentRect: CGRect(origin: .zero, size: view.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            window.contentView = view
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.setContentSize(view.fittingSize)
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            let snapshot = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: snapshot)
+            let image = snapshot.cgImage!
+            try snapshot.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/setup-\(page).png"))
+            let labels = try await Desktop.recognize(image, frame: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            expect(labels.contains { $0.text.contains("Tiko") })
+            if page == .start { expect(labels.contains { $0.text.contains("Apple Intelligence") }) }
+            if page == .online { expect(labels.contains { $0.text.contains("Paste") || $0.text.contains("Connected") }) }
+        }
         print("Screen text recognition passed")
         try await nameOnly([".build/time.aiff", ".build/negative.aiff", ".build/solo.aiff"])
         let listener = try Listener()

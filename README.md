@@ -12,10 +12,11 @@ Requires Apple silicon and macOS 26 or later. The ZIP is about 329 MiB including
 
 1. Unzip the download and move Tiko to Applications.
 2. Open Tiko. This community build is ad hoc signed and has no Apple notarization. If macOS blocks it, review the source and release checksum before deciding whether to allow it in System Settings → Privacy & Security.
-3. In Setup, allow the microphone for hands-free use. Choose **Get** if macOS needs the speech recognition model. Teach Tiko the way you pronounce its name and preview a voice.
-4. Allow Accessibility for typing and clicking. Screen Recording enables text recognition, visual targeting and screen questions. You can skip permissions for features you don’t use.
+3. In **Start here**, try typing right away or enable the microphone for hands-free use. Choose **Get** if macOS needs speech recognition files.
+4. Check the Apple Intelligence card. **Verified on this Mac** means the model answered a local test correctly. If you see **Waiting for macOS**, stay on Wi-Fi and power, open Siri settings and check that both languages match. [Apple’s setup guide](https://support.apple.com/en-us/121115) covers supported devices and languages. The setup window checks again automatically while active.
+5. In **Voice & access**, pick a voice and optionally train your wake word. Allow Accessibility for typing and clicking. Screen Recording enables text recognition, visual targeting and screen questions. You can skip permissions for features you don’t use.
 
-No account or paid API is required for local commands. Setup includes optional [Gemini](https://aistudio.google.com/apikey) and [Groq](https://console.groq.com/keys) connections for online answers and multi-step tasks. Provider quotas and billing depend on your account. Apple Intelligence can answer questions and summarize visible text locally when the system model is ready. Leave both keys empty and use **Setup → Test locally** to check. The cloud planner and Gemini image analysis are unavailable in this mode. Direct commands work independently of the language model.
+No account or paid API is required for local commands. Under **Online AI**, use ⌘V or **Paste** in the matching field, then **Connect** to enable an optional provider. Tiko supports [Gemini](https://aistudio.google.com/apikey) and [Groq](https://console.groq.com/keys) connections for online answers and multi-step tasks. Provider quotas and billing depend on your account. Apple Intelligence can answer questions and summarize visible text locally when the system model is ready. Leave both keys empty and use **Setup → Test locally** to check. The cloud planner and Gemini image analysis are unavailable in this mode. Direct commands work independently of the language model.
 
 <br clear="right">
 
